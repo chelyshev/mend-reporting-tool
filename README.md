@@ -81,9 +81,20 @@ The default format is `json`; other formats depend on the selected report type a
 Reports are downloaded as `report-<Project_UUID>.zip` and, by default, extracted to `mend-reports`.
 Extracted files are renamed to `report-<Project_UUID>-<scanType>-<reportType>.<extension>`.
 
+### Import an SBOM into a Mend project
+
+The import is queued asynchronously; acceptance does not mean the scan has finished.
+The user must have permission to update the existing project. Set `MEND_EMAIL` and
+`MEND_USER_KEY` in the environment rather than passing credentials on the command line.
+
+```shell
+mend-reporting-tool -mendAPI "$MEND_API" -orgUUID "$MEND_ORGANIZATION_UUID" \
+  -projectUUID "$PROJECT_UUID" -importSbom results/sca/yocto-sbom.json
+```
+
 ### How To Install
 ```shell
-pip install 'mend-reporting-tool==0.3.0'
+pip install 'mend-reporting-tool==0.4.0'
 ```
 
 ### How To Install from source code

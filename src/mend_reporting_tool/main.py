@@ -5,6 +5,7 @@ import zipfile
 import os
 import re
 import sys
+import uuid
 from importlib.metadata import version, PackageNotFoundError
 
 PACKAGE_NAME = "mend-reporting-tool"
@@ -30,6 +31,7 @@ def getRefreshToken(baseURL, email, userKey):
   }
 
   response = requests.post(url, json=payload, headers=headers)
+  response.raise_for_status()
 
   data = response.json()
   if data["response"] == "Login failed":
@@ -37,7 +39,7 @@ def getRefreshToken(baseURL, email, userKey):
     sys.exit(1)
   return data["response"]["refreshToken"]
 
-def getAccessToken(baseURL, refreshToken):
+def getAccessToken(baseURL, refreshToken, orgUUID=None):
   url = "https://"+baseURL+"/api/v3.0/login/accessToken"
 
   payload = {}
@@ -47,10 +49,21 @@ def getAccessToken(baseURL, refreshToken):
     "wss-refresh-token": refreshToken
   }
 
-  response = requests.post(url, json=payload, headers=headers)
+  response = requests.post(url, json=payload, headers=headers,
+                           params={"orgUuid": orgUUID} if orgUUID else None)
+  response.raise_for_status()
 
   data = response.json()
   return data["response"]["jwtToken"]
+
+def importSBOM(baseURL, projectUUID, sbomPath, accessToken):
+  url = "https://"+baseURL+"/api/v3.0/projects/"+projectUUID+"/dependencies/importSbom"
+  with open(sbomPath, "rb") as sbom:
+    response = requests.post(url, headers={"Authorization": "Bearer " + accessToken},
+                             files={"sbomFile": (os.path.basename(sbomPath), sbom)},
+                             timeout=120)
+  response.raise_for_status()
+  return response.json()
 
 def generateSBOM(baseURL, projectUUID, reportType, reportFormat, accessToken):
   url = "https://"+baseURL+"/api/v3.0/projects/"+projectUUID+"/dependencies/reports/SBOM"
@@ -210,9 +223,10 @@ def main():
                       help="Mend API v3.0 server hostname without https://, like `api-saas.whitesourcesoftware.com`",
                       required=True)
   parser.add_argument("-orgUUID", help="Organization UUID", required=True)
-  parser.add_argument("-userEmail", help="User Email", required=True)
-  parser.add_argument("-userKey", help="User Key", required=True)
+  parser.add_argument("-userEmail", default=os.environ.get("MEND_EMAIL"), help="User Email (or MEND_EMAIL)")
+  parser.add_argument("-userKey", default=os.environ.get("MEND_USER_KEY"), help="User Key (or MEND_USER_KEY)")
   parser.add_argument("-projectUUID", help="List of Project UUIDs separeted by ','", required=True)
+  parser.add_argument("-importSbom", help="Upload one SBOM file to one existing project instead of generating reports")
   parser.add_argument("-scanType", default="SCA",
                       help="Scan Type. Acceptable types: `SCA`, `Container`. Optional, default: `SCA`",
                       required=False)
@@ -228,6 +242,26 @@ def main():
 
   # Parse arguments
   args = parser.parse_args()
+  if not args.userEmail or not args.userKey:
+    parser.error("provide -userEmail and -userKey or set MEND_EMAIL and MEND_USER_KEY")
+  if args.importSbom:
+    try:
+      if str(uuid.UUID(args.projectUUID)) != args.projectUUID.lower():
+        raise ValueError("not a canonical UUID")
+    except ValueError:
+      parser.error("-importSbom requires exactly one valid project UUID")
+    if not os.path.isfile(args.importSbom):
+      parser.error("-importSbom must refer to an existing file")
+    try:
+      refreshToken = getRefreshToken(args.mendAPI, args.userEmail, args.userKey)
+      accessToken = getAccessToken(args.mendAPI, refreshToken, args.orgUUID)
+      result = importSBOM(args.mendAPI, args.projectUUID, args.importSbom, accessToken)
+      print(">>> SBOM upload accepted; Mend will process the scan asynchronously.")
+      print(f">>> Scan UUID: {result.get('scan', {}).get('scanUuid', 'not provided')}")
+    except (requests.RequestException, OSError, ValueError, KeyError) as error:
+      print(f">>> SBOM upload failed: {error}", file=sys.stderr)
+      sys.exit(1)
+    return
 
   baseURL = args.mendAPI
   orgUUID = args.orgUUID

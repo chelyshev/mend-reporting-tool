@@ -8,3 +8,5 @@
 mend-reports
 dist
 src/mend_reporting_tool.egg-info
+src/mend_reporting_tool/__pycache__/
+src/mend_reporting_tool/*.pyc

@@ -14,3 +14,5 @@
   - add support for Mend Container SBoM reports
   - add validation of reportType for SCA and Container scans
   - update README.md
+- v0.4.0
+  - import an SBOM into an existing project using Mend API v3.0
