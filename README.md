@@ -103,6 +103,7 @@ $ mend-reporting-tool -mendAPI $MEND_API -orgUUID $MEND_ORGANIZATION_UUID  -user
 >>> SBOM upload accepted; Mend will process the scan asynchronously.
 >>> Scan UUID: <-Scan UUID->
 >>> Scan logs: https://<MEND_API>/app/orgs/<-Organization Name->/scans/<-Scan UUID->/log/sca?project=<-Project UUID->```
+```
 
 ### How To Install
 ```shell
