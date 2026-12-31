@@ -7,6 +7,7 @@ import re
 import sys
 import uuid
 from importlib.metadata import version, PackageNotFoundError
+from urllib.parse import quote, urlencode
 
 PACKAGE_NAME = "mend-reporting-tool"
 REPORT_FILENAME_PATTERN = re.compile(r"report-.+-(?:SCA|Container)-[^.]+\.[^.]+")
@@ -31,6 +32,13 @@ def getRefreshToken(baseURL, email, userKey):
   }
 
   response = requests.post(url, json=payload, headers=headers)
+  if response.status_code in (401, 403):
+    raise requests.HTTPError(
+      f"Mend login rejected (HTTP {response.status_code}). Check MEND_EMAIL and "
+      "MEND_USER_KEY: use the user key from the same user's Mend profile, not "
+      "an organization/project token, and verify the API hostname matches "
+      "that user's Mend region.",
+      response=response)
   response.raise_for_status()
 
   data = response.json()
@@ -39,7 +47,7 @@ def getRefreshToken(baseURL, email, userKey):
     sys.exit(1)
   return data["response"]["refreshToken"]
 
-def getAccessToken(baseURL, refreshToken, orgUUID=None):
+def getAccessTokenDetails(baseURL, refreshToken, orgUUID=None):
   url = "https://"+baseURL+"/api/v3.0/login/accessToken"
 
   payload = {}
@@ -54,7 +62,10 @@ def getAccessToken(baseURL, refreshToken, orgUUID=None):
   response.raise_for_status()
 
   data = response.json()
-  return data["response"]["jwtToken"]
+  return data["response"]
+
+def getAccessToken(baseURL, refreshToken, orgUUID=None):
+  return getAccessTokenDetails(baseURL, refreshToken, orgUUID)["jwtToken"]
 
 def importSBOM(baseURL, projectUUID, sbomPath, accessToken):
   url = "https://"+baseURL+"/api/v3.0/projects/"+projectUUID+"/dependencies/importSbom"
@@ -254,10 +265,28 @@ def main():
       parser.error("-importSbom must refer to an existing file")
     try:
       refreshToken = getRefreshToken(args.mendAPI, args.userEmail, args.userKey)
-      accessToken = getAccessToken(args.mendAPI, refreshToken, args.orgUUID)
+      tokenDetails = getAccessTokenDetails(args.mendAPI, refreshToken, args.orgUUID)
+      if tokenDetails.get("orgUuid") and tokenDetails["orgUuid"].lower() != args.orgUUID.lower():
+        raise ValueError("Mend access token belongs to a different organization")
+      accessToken = tokenDetails["jwtToken"]
       result = importSBOM(args.mendAPI, args.projectUUID, args.importSbom, accessToken)
       print(">>> SBOM upload accepted; Mend will process the scan asynchronously.")
-      print(f">>> Scan UUID: {result.get('scan', {}).get('scanUuid', 'not provided')}")
+      details = result.get("response", result)
+      scan = details.get("scan") if isinstance(details, dict) else None
+      scanUUID = scan.get("scanUuid") if isinstance(scan, dict) else None
+      if isinstance(scanUUID, str) and scanUUID:
+        print(f">>> Scan UUID: {scanUUID}")
+      else:
+        print(">>> Scan UUID not provided in Mend's response.", file=sys.stderr)
+      orgName = tokenDetails.get("orgName")
+      if isinstance(scanUUID, str) and scanUUID and isinstance(orgName, str) and orgName.strip():
+        logHost = args.mendAPI.removeprefix("api-")
+        query = urlencode({"project": args.projectUUID}, quote_via=quote)
+        print(f">>> Scan logs: https://{logHost}/app/orgs/{quote(orgName, safe='')}"
+              f"/scans/{quote(scanUUID, safe='')}/log/sca?{query}")
+      elif not isinstance(orgName, str) or not orgName.strip():
+        print(">>> Scan log URL unavailable: organization name not provided in Mend's access-token response.",
+              file=sys.stderr)
     except (requests.RequestException, OSError, ValueError, KeyError) as error:
       print(f">>> SBOM upload failed: {error}", file=sys.stderr)
       sys.exit(1)
